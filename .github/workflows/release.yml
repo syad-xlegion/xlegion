@@ -1,0 +1,88 @@
+name: KunciKu Automatic Release Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Extract and Build Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Extract Project ZIP
+        run: |
+          ZIP_FILE=$(find . -maxdepth 2 -iname "custom lock.zip" -print -quit)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "custom lock.zip tidak ditemukan!"
+            exit 1
+          fi
+
+          mkdir -p extracted
+          unzip -q "$ZIP_FILE" -d extracted
+
+          echo "Isi ZIP berhasil diekstrak."
+          find extracted -name gradlew -type f
+
+      - name: Locate Android Project
+        run: |
+          GRADLEW=$(find extracted -name gradlew -type f | head -n 1)
+
+          if [ -z "$GRADLEW" ]; then
+            echo "gradlew tidak ditemukan!"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$GRADLEW")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Prepare Signing Key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "KEYSTORE_BASE64 belum diatur!"
+            exit 1
+          fi
+
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Build Signed Release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          cd "$PROJECT_DIR"
+          chmod +x gradlew
+
+          export ORG_GRADLE_PROJECT_RELEASE_STORE_FILE="$KEYSTORE_PATH"
+          export ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD="$KEYSTORE_PASSWORD"
+          export ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS="$KEY_ALIAS"
+          export ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD="$KEY_PASSWORD"
+
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: KunciKu-Release-APK
+          path: extracted/**/*.apk
+          if-no-files-found: error
+          retention-days: 30
